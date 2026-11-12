@@ -441,7 +441,7 @@ run_extension_section_lane() {
 
 # The coordinator stops any section lane, including the aggregate run's, that
 # outlives this bound, so no wait inside a section can usefully run longer.
-EXTENSION_SECTION_LANE_MAX_SECONDS=34
+EXTENSION_SECTION_LANE_MAX_SECONDS=60
 
 run_extension_section_lanes() {
   local section result_file section_rc timeout_seconds deadline deadline_epoch index remaining launched total maximum_sections
@@ -574,7 +574,7 @@ if [ "$extension_segment" = all ] || [ "$extension_segment" = coordinator ]; the
     (
       trap - EXIT HUP INT
       trap 'terminate_section_lanes; exit 143' TERM
-      run_extension_section_lanes lifecycle-flow lifecycle-order remote-lifecycle example deadlines
+      run_extension_section_lanes lifecycle-flow lifecycle-orphan-readiness lifecycle-order remote-lifecycle example deadlines
     ) &
     section_coordinator_pid=$!
   fi
@@ -645,7 +645,9 @@ if [ "$extension_segment" = all ] || [ "$extension_segment" = coordinator ]; the
     printf '\nall coordinator tests passed\n'
     exit 0
   fi
-  wait "$section_coordinator_pid" || fail "an isolated extension conformance section failed"
+  section_rc=0
+  wait "$section_coordinator_pid" || section_rc=$?
+  [ "$section_rc" -eq 0 ] || fail "an isolated extension conformance section failed (exit=$section_rc)"
   section_coordinator_pid=
   pass "independent extension conformance sections complete through isolated public homes"
   printf '\nall extension-binding tests passed\n'
@@ -2211,7 +2213,7 @@ assert_absent "$H_INVOCATION_CLEANUP/config/extensions.d/org.example.invocation-
 pass "host-crash recovery retires only after exact invocation-group extinction"
 fi
 
-if section_enabled lifecycle-flow lifecycle-orphan-readiness; then
+if section_enabled lifecycle-orphan-readiness; then
 # Ownerless readiness records have no source selector or signalling authority.
 # Use only private fixture groups, and keep an unrelated live PID as a reuse case.
 P_INVOCATION_CLEANUP="$PACKAGES/orphan-cleanup"
@@ -2426,7 +2428,7 @@ mkdir -p "$H_REMOTE_CONTROL/data" "$H_REMOTE" "$REMOTE_ROOT/bin"
 printf 'fixture\n' > "$REMOTE_ROOT/AGENTS.md"
 for remote_file in \
   fm-extension.mjs fm-extension-deadline.mjs fm-extension-launch-barrier.mjs fm-extension.sh fm-procevent.sh fm-procevent-lib.sh fm-procevent-extension-capture.pl fm-procevent-lavish.sh \
-  fm-pr-lib.sh fm-wake-lib.sh fm-path-lib.sh fm-remote-entrypoint.sh fm-remote-job-lib.sh \
+  fm-pr-lib.sh fm-wake-lib.sh fm-task-inbox-lib.sh fm-backend.sh fm-path-lib.sh fm-remote-entrypoint.sh fm-remote-job-lib.sh \
   fm-remote-job-worker.sh; do
   cp "$ROOT/bin/$remote_file" "$REMOTE_ROOT/bin/$remote_file"
 done

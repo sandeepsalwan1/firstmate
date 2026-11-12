@@ -499,27 +499,45 @@ test_guard_warnings() {
 }
 
 test_lock_single_winner_under_concurrency() {
-  local dir state lockdir marker i pids pid wins
+  local dir state lockdir marker attempts hold i pids pid wins ready
   dir=$(make_case lock-concurrency)
   state="$dir/state"
   lockdir="$state/.contend.lock"
   marker="$dir/wins"
+  attempts="$dir/attempts"
+  hold="$dir/winner-release"
   : > "$marker"
+  mkdir "$attempts"
   pids=
   i=1
   while [ "$i" -le 40 ]; do
     FM_STATE_OVERRIDE="$state" bash -c '
       . "$1"
+      self=${BASHPID:-$$}
       if fm_lock_try_acquire "$2"; then
-        printf "%s\n" "$$" >> "$3"
-        # Stay alive so the held lock names a live pid for the whole window;
-        # otherwise a late contender could legitimately reclaim a dead-pid lock.
-        sleep 1
+        printf "%s\n" "$self" >> "$3"
+        : > "$4/$self"
+        while [ ! -e "$5" ]; do sleep 0.05; done
+      else
+        : > "$4/$self"
       fi
-    ' _ "$LIB" "$lockdir" "$marker" &
+    ' _ "$LIB" "$lockdir" "$marker" "$attempts" "$hold" &
     pids="$pids $!"
     i=$((i + 1))
   done
+  i=0
+  ready=0
+  while [ "$i" -lt 400 ]; do
+    ready=1
+    for pid in $pids; do
+      [ -e "$attempts/$pid" ] || ready=0
+    done
+    [ "$ready" -eq 1 ] && break
+    sleep 0.05
+    i=$((i + 1))
+  done
+  : > "$hold"
+  [ "$ready" -eq 1 ] || fail "lock contenders did not publish their completed attempts"
   for pid in $pids; do
     wait "$pid" 2>/dev/null || true
   done
