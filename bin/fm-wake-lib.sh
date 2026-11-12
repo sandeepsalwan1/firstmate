@@ -757,7 +757,7 @@ fm_lock_try_create() {
   local lockdir=$1 allowed_steal_owner=${2:-} ownerdir
   local FM_LOCK_PENDING_PREVIOUS_PID FM_LOCK_PENDING_PID=
   FM_LOCK_OWNER_DIR=
-  if [ "${BASH_VERSINFO[0]}" -lt 4 ]; then
+  if [ "${BASH_VERSINFO[0]}" -lt 4 ] || { [ "${BASH_VERSINFO[0]}" -eq 4 ] && [ "${BASH_VERSINFO[1]}" -lt 4 ]; }; then
     # This bash also applies nounset to ${!:-}; isolate the safe probe.
     FM_LOCK_PENDING_PREVIOUS_PID=$(set +u; printf '%s' "$!")
     # Bash 3.2 defers fatal signals until command substitutions finish, and
