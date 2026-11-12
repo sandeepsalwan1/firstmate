@@ -139,11 +139,11 @@ run_spawn() {
   local home=$1 wt=$2 fakebin=$3 launchlog=$4
   shift 4
   : > "$launchlog"
-  # CLAUDE_CONFIG_DIR is forwarded onto claude launches by fm-spawn, so pin it
+  # CLAUDE_CONFIG_DIR and CODEX_HOME are forwarded onto launches by fm-spawn, so pin them
   # explicitly (empty by default) instead of leaking the invoking shell's value,
   # which would make launch assertions depend on the developer's environment.
-  # A test opts in to the set case via FM_TEST_CLAUDE_CONFIG_DIR.
-  CLAUDE_CONFIG_DIR="${FM_TEST_CLAUDE_CONFIG_DIR:-}" \
+  # A test opts in to the set case via FM_TEST_CLAUDE_CONFIG_DIR or FM_TEST_CODEX_HOME.
+  CLAUDE_CONFIG_DIR="${FM_TEST_CLAUDE_CONFIG_DIR:-}" CODEX_HOME="${FM_TEST_CODEX_HOME:-}" \
     FM_FAKE_LAUNCH_LOG="$launchlog" FM_FAKE_PANE_LOG="${FM_TEST_PANE_LOG:-}" \
     FM_FAKE_PI_VERSION="${FM_TEST_PI_VERSION:-0.84.0}" \
     FM_FAKE_OPENCODE_VERSION="${FM_TEST_OPENCODE_VERSION:-2.0.21}" \
@@ -2227,6 +2227,37 @@ test_claude_omits_config_dir_prefix_when_unset() {
   pass "claude omits the config-dir prefix when firstmate runs with the single-store default"
 }
 
+test_codex_forwards_codex_home() {
+  local rec id out status launch
+  id=profile-codex-home-z19a
+  rec=$(make_spawn_case profile-codex-home codex "$id")
+  read_case_record "$rec"
+
+  out=$(FM_TEST_CODEX_HOME="$CASE_DIR/codex-work" \
+    run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR")
+  status=$?
+  expect_code 0 "$status" "codex spawn with CODEX_HOME set should succeed"$'\n'"$out"
+  launch=$(cat "$LAUNCH_LOG")
+  assert_contains "$launch" "CODEX_HOME='$CASE_DIR/codex-work' " \
+    "codex launch did not forward firstmate's CODEX_HOME to the crewmate pane"
+  pass "codex forwards firstmate's CODEX_HOME so the crewmate uses the same Codex account"
+}
+
+test_codex_omits_codex_home_when_unset() {
+  local rec id out status launch
+  id=profile-codex-nohome-z19b
+  rec=$(make_spawn_case profile-codex-nohome codex "$id")
+  read_case_record "$rec"
+
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR")
+  status=$?
+  expect_code 0 "$status" "codex spawn without CODEX_HOME should succeed"$'\n'"$out"
+  launch=$(cat "$LAUNCH_LOG")
+  assert_not_contains "$launch" "CODEX_HOME=" \
+    "codex launch must not add a CODEX_HOME prefix when firstmate has none set"
+  pass "codex omits the CODEX_HOME prefix when firstmate has none set"
+}
+
 test_non_claude_harness_ignores_config_dir() {
   local rec id out status launch
   id=profile-codex-nocfgdir-z19
@@ -3127,6 +3158,8 @@ test_claude_permission_mode_auto_reaches_scout_launch
 test_claude_worker_launch_covers_task_channel_dirs
 test_claude_permission_mode_invalid_refuses_before_endpoint_or_metadata
 test_non_claude_harness_ignores_claude_permission_mode
+test_codex_forwards_codex_home
+test_codex_omits_codex_home_when_unset
 test_non_claude_harness_ignores_config_dir
 test_claude_task_launch_carries_control_channel_authority
 test_claude_secondmate_launch_omits_task_control_channel_authority
