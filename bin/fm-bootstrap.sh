@@ -1310,8 +1310,33 @@ crew_dispatch_validate() {
 # restart rather than waiting for a parent's cross-home nudge; the fleet
 # snapshot's classifier and bin/fm-secondmate-reconcile.sh's nudge stay as
 # backstops for what this cannot see. Never reads or writes another home.
+backlog_unqueued_snapshot() {
+  local snapshot
+  snapshot=$(FM_TASKS_AXI_TIMEOUT=10 fm_backlog_row_list "$DATA" --limit 2147483647 2>/dev/null) || return 1
+  printf '%s\n' "$snapshot" | awk '
+    /^count: [0-9]+$/ { expected=$2; counts++; next }
+    /^tasks\[[0-9]+\]\{id,state,kind,repo,title\}:$/ {
+      declared=$0; sub(/^tasks\[/, "", declared); sub(/\].*/, "", declared)
+      headers++; rows=1; next
+    }
+    rows && /^  / {
+      row=$0; sub(/^  /, "", row); split(row, fields, ",")
+      id=fields[1]; state=fields[2]; observed++
+      if (id !~ /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/ || seen[id]++ ||
+          state !~ /^(queued|in_flight|done)$/) invalid=1
+      if (state == "in_flight" || state == "done") unqueued[id]=1
+      next
+    }
+    rows { rows=0 }
+    END {
+      if (invalid || counts != 1 || headers != 1 || observed != expected || declared != expected) exit 1
+      for (id in unqueued) print id
+    }
+  '
+}
+
 backlog_record_reconcile() {
-  local marker meta control_lock meta_lock id row label has_record=0 gate_status
+  local marker meta control_lock meta_lock id row label has_record=0 gate_status unqueued
   # A fresh home with no state directory has no physical task records to pair.
   # Keep bootstrap diagnostics working without creating state just for a no-op.
   [ -e "$STATE" ] || [ -L "$STATE" ] || return 0
@@ -1387,6 +1412,7 @@ backlog_record_reconcile() {
     break
   done
   [ "$has_record" = 1 ] || return 0
+  unqueued=$(backlog_unqueued_snapshot) || unqueued=
   for meta in "$STATE"/*.meta; do
     [ -e "$meta" ] || [ -L "$meta" ] || continue
     if ! fm_backlog_record_present "$meta" "task record" "$STATE"; then
@@ -1407,6 +1433,14 @@ backlog_record_reconcile() {
     fi
     if [ "$(fm_meta_get "$meta" kind)" != secondmate ] \
        && [ "$(fm_meta_get "$meta" cleanup_recovery)" != orca ]; then
+      case $'\n'"$unqueued"$'\n' in
+        *$'\n'"$id"$'\n'*)
+          if fm_backlog_source_present "$DATA" "$DATA"; then
+            fm_lock_release "$meta_lock"
+            continue
+          fi
+          ;;
+      esac
       row=
       if fm_backlog_row_probe "$DATA" "$id"; then
         row=$FM_BACKLOG_ROW_STATE

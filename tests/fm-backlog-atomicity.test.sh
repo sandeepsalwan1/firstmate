@@ -2566,6 +2566,60 @@ test_recovery_rejects_a_legacy_close_without_an_incarnation() {
   pass "session start rejects an unversioned close marker"
 }
 
+test_bootstrap_snapshot_keeps_uncertain_and_actionable_reads() {
+  local case_dir home real_tasks out id mode
+  real_tasks=$(command -v tasks-axi)
+  for mode in valid invalid failed concurrent-hold; do
+    case_dir=$(make_home "bootstrap-snapshot-$mode")
+    home=$(home_of "$case_dir")
+    for id in snapshot-running snapshot-queued snapshot-held; do
+      add_item "$case_dir" "$id"
+      write_task_meta "$case_dir" "$id" ship no-mistakes
+    done
+    write_task_meta "$case_dir" snapshot-missing ship no-mistakes
+    start_item "$case_dir" snapshot-running
+    tasks-axi hold snapshot-held --reason captain --file "$(backlog_of "$case_dir")" >/dev/null
+    cat > "$case_dir/fakebin/tasks-axi" <<SH
+#!/usr/bin/env bash
+if [ "\${1:-}" = show ]; then
+  printf '%s\n' "\${2:-}" >> "$case_dir/reads"
+fi
+if [ "\${1:-}" = list ]; then
+  case "$mode" in
+    invalid) printf 'count: 2\ntasks[1]{id,state,kind,repo,title}:\n  snapshot-queued,in_flight,ship,repo,title\n'; exit 0 ;;
+    failed) exit 1 ;;
+    concurrent-hold)
+      "$real_tasks" "\$@" || exit \$?
+      "$real_tasks" hold snapshot-queued --reason changed --file "$home/data/backlog.md" >/dev/null
+      exit 0
+      ;;
+  esac
+fi
+exec "$real_tasks" "\$@"
+SH
+    chmod +x "$case_dir/fakebin/tasks-axi"
+    out=$(run_bootstrap "$case_dir") || fail "snapshot bootstrap failed ($mode): $out"
+    [ "$(row_state "$case_dir" snapshot-running)" = in_flight ] || fail "running row changed"
+    [ "$(row_state "$case_dir" snapshot-held)" = queued ] || fail "held row started"
+    for id in snapshot-queued snapshot-held snapshot-missing; do
+      grep -Fxq "$id" "$case_dir/reads" || fail "$mode skipped uncertain/actionable $id"
+    done
+    case "$mode" in
+      valid|concurrent-hold)
+        ! grep -Fxq snapshot-running "$case_dir/reads" || fail "snapshot repeated an already-running row read"
+        ;;
+      *) grep -Fxq snapshot-running "$case_dir/reads" || fail "$mode did not fall back to fresh reads" ;;
+    esac
+    if [ "$mode" = concurrent-hold ]; then
+      [ "$(row_state "$case_dir" snapshot-queued)" = queued ] || fail "snapshot authorized a stale start over a new hold"
+    else
+      [ "$(row_state "$case_dir" snapshot-queued)" = in_flight ] || fail "$mode did not reconcile queued work"
+    fi
+    assert_present "$home/state/snapshot-missing.meta" "snapshot removed a missing backlog item's record"
+  done
+  pass "bootstrap snapshots omit only known unqueued reads and preserve fresh actionable checks"
+}
+
 test_bootstrap_rechecks_worker_record_boundary_after_locking() {
   local case_dir foreign_case home foreign_state id real_ln out rc=0
   id=atomic-bootstrap-state-swap-b13
@@ -3192,6 +3246,7 @@ test_recovery_rejects_invalid_close_arguments
 test_recovery_rejects_a_symlinked_close_marker
 test_recovery_drops_a_close_for_a_newer_meta_incarnation
 test_recovery_rejects_a_legacy_close_without_an_incarnation
+test_bootstrap_snapshot_keeps_uncertain_and_actionable_reads
 test_bootstrap_rechecks_worker_record_boundary_after_locking
 test_lifecycle_refuses_ancestor_symlinks_outside_home_roots
 test_same_home_state_override_remains_supported
