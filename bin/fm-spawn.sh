@@ -2924,7 +2924,7 @@ launch_template() {
   # project and fetched content. A persistent secondmate receives its own
   # supervisor contract instead, so this task-worker statement does not apply.
   claude)
-    printf 'CLAUDE_CODE_DISABLE_INLINE_SHELL_RM_PROMPT=%s %s' "$(shell_quote "${CLAUDE_CODE_DISABLE_INLINE_SHELL_RM_PROMPT:-1}")" 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_SEND_FEEDBACK=0 claude __CLAUDEPERMFLAG__ __CLAUDEADDDIRS__--settings __CLAUDESETTINGS__ '
+    printf 'CLAUDE_CODE_DISABLE_INLINE_SHELL_RM_PROMPT=%s CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=%s %s' "$(shell_quote "${CLAUDE_CODE_DISABLE_INLINE_SHELL_RM_PROMPT:-1}")" "$(shell_quote "${CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS:-1}")" 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_SEND_FEEDBACK=0 claude __CLAUDEPERMFLAG__ __CLAUDEADDDIRS__--settings __CLAUDESETTINGS__ '
     if [ "$kind" != secondmate ]; then
       printf '%s' '__CLAUDEEXCLUDE__'
       printf '%s' "--append-system-prompt '$(spawn_claude_task_channel_statement)' "
