@@ -651,71 +651,51 @@ fm_backlog_retain() {  # <data-dir> <id> [flag...]
   fm_backlog_mutate "$authorized_data" reopen "$id"
 }
 
-fm_backlog_canonical_existing() {
-  LC_ALL=C perl -MCwd=realpath -e '
-    my $resolved = realpath($ARGV[0]);
-    exit 1 unless defined $resolved;
-    print $resolved;
-  ' "$1" 2>/dev/null
-}
-
 fm_backlog_record_parent_authorized() {  # <path> <label> <root> [parent-only]
-  local path=$1 label=$2 root=$3 parent_only=${4:-} parent base parent_resolved expected_path
-  local path_resolved root_resolved root_prefix home_resolved final_matches=1
-  parent=${path%/*}
-  [ "$parent" != "$path" ] || parent=.
-  base=${path##*/}
-  root_resolved=$(fm_backlog_canonical_existing "$root") || {
-    FM_BACKLOG_TRANSITION_ERROR="$label authorized directory cannot be resolved at $root"
-    return 1
-  }
-  [ -d "$root_resolved" ] || {
-    FM_BACKLOG_TRANSITION_ERROR="$label authorized directory is not a directory at $root"
-    return 1
-  }
-  if [ -n "${FM_HOME:-}" ]; then
-    case "$root" in
-      "$FM_HOME"|"$FM_HOME"/*)
-        home_resolved=$(fm_backlog_canonical_existing "$FM_HOME") || {
-          FM_BACKLOG_TRANSITION_ERROR="$label home directory cannot be resolved at $FM_HOME"
-          return 1
-        }
-        case "$root_resolved" in
-          "$home_resolved"|"$home_resolved"/*) ;;
-          *)
-            FM_BACKLOG_TRANSITION_ERROR="$label authorized directory resolves outside this home at $root"
-            return 1
-            ;;
-        esac
-        ;;
-    esac
-  fi
-  parent_resolved=$(fm_backlog_canonical_existing "$parent") || {
-    FM_BACKLOG_TRANSITION_ERROR="$label parent directory cannot be resolved at $path"
-    return 1
-  }
-  expected_path=${parent_resolved%/}/$base
-  if [ -z "$parent_only" ] && { [ -e "$path" ] || [ -L "$path" ]; }; then
-    path_resolved=$(fm_backlog_canonical_existing "$path") || {
-      FM_BACKLOG_TRANSITION_ERROR="$label cannot be resolved at $path"
-      return 1
+  local path=$1 label=$2 root=$3 parent_only=${4:-} error
+  if error=$(LC_ALL=C perl -MCwd=realpath -e '
+    my ($path, $label, $root, $parent_only, $home) = @ARGV;
+    sub refuse { print $_[0], "\n."; exit 1 }
+    sub canonical {
+      my $resolved = realpath($_[0]);
+      $resolved =~ s/\n+\z// if defined $resolved;
+      return $resolved;
     }
-    [ "$path_resolved" = "$expected_path" ] || final_matches=0
-  else
-    path_resolved=$expected_path
+    my $root_resolved = canonical($root);
+    defined $root_resolved
+      or refuse("$label authorized directory cannot be resolved at $root");
+    -d $root_resolved
+      or refuse("$label authorized directory is not a directory at $root");
+    if (length($home) && ($root eq $home || index($root, "$home/") == 0)) {
+      my $home_resolved = canonical($home);
+      defined $home_resolved
+        or refuse("$label home directory cannot be resolved at $home");
+      ($root_resolved eq $home_resolved || index($root_resolved, "$home_resolved/") == 0)
+        or refuse("$label authorized directory resolves outside this home at $root");
+    }
+    my ($parent, $base) = $path =~ m{\A(.*)/(.*)\z}s;
+    ($parent, $base) = (".", $path) unless defined $parent;
+    my $parent_resolved = canonical($parent);
+    defined $parent_resolved
+      or refuse("$label parent directory cannot be resolved at $path");
+    $parent_resolved =~ s{/$}{};
+    my $expected_path = "$parent_resolved/$base";
+    my $path_resolved = $expected_path;
+    if (!length($parent_only) && (-e $path || -l $path)) {
+      $path_resolved = canonical($path);
+      defined $path_resolved or refuse("$label cannot be resolved at $path");
+    }
+    $root_resolved =~ s{/$}{};
+    index($path_resolved, "$root_resolved/") == 0
+      or refuse("$label resolves outside its authorized directory at $path");
+    $path_resolved eq $expected_path
+      or refuse("$label resolves through a different final path at $path");
+  ' -- "$path" "$label" "$root" "$parent_only" "${FM_HOME:-}" 2>/dev/null); then
+    return 0
   fi
-  root_prefix=${root_resolved%/}/
-  case "$path_resolved" in
-    "$root_prefix"*) ;;
-    *)
-      FM_BACKLOG_TRANSITION_ERROR="$label resolves outside its authorized directory at $path"
-      return 1
-      ;;
-  esac
-  if [ "$final_matches" != 1 ]; then
-    FM_BACKLOG_TRANSITION_ERROR="$label resolves through a different final path at $path"
-    return 1
-  fi
+  error=${error%$'\n.'}
+  FM_BACKLOG_TRANSITION_ERROR=${error:-"$label authorized directory cannot be resolved at $root"}
+  return 1
 }
 
 fm_backlog_record_present() {
