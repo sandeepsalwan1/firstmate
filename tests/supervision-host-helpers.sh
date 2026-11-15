@@ -480,7 +480,7 @@ make_primary_home() {  # <name>
 # One Claude main session under the fake harness. Each turn_end fires the real
 # Stop hook as the tracked asyncRewake registration does, and records its exit
 # status and stderr (the rewake banner Claude delivers on exit 2).
-start_hook_session() {  # <home>
+start_hook_session() {  # <home> [inferred-home]
   local home=$1
   FM_HOME="$home" FM_ROOT_OVERRIDE="$home" FM_CREW_STATE_BIN="$home/fakebin/fm-crew-state.sh" \
     PATH="$home/fakebin:$PATH" "$FAKE_CLAUDE" -c '
@@ -490,6 +490,7 @@ start_hook_session() {  # <home>
         [ -f "$seed" ] || continue
         "$FM_HOME/bin/fm-host-mirror.sh" hook claude < "$seed"
       done
+      [ "${1:-}" != inferred-home ] || export -n FM_HOME
       while [ ! -e "$FM_HOME/session.stop" ] && [ -d "$FM_HOME" ] \
         && kill -0 "$FM_TEST_SUITE_PID" 2>/dev/null; do
         if [ -e "$FM_HOME/stop.go" ]; then
@@ -512,7 +513,7 @@ start_hook_session() {  # <home>
         fi
         sleep 0.1
       done
-    ' 2>> "$home/claude.err" &
+    ' _ "${2:-}" 2>> "$home/claude.err" &
 }
 
 turn_end() { rm -f "$1/hook.rc"; : > "$1/stop.go"; }
@@ -954,14 +955,14 @@ flood_signal() {  # <home>
 }
 
 
-assert_lost_handoff_keeps_watching() {  # <boundary|pass-through>
+assert_lost_handoff_keeps_watching() {  # <boundary|pass-through> [inferred-home]
   local mode=$1 home watcher
-  home=$(make_primary_home "lost-handoff-$mode")
+  home=$(make_primary_home "lost-handoff-$mode${2:+-$2}")
   : > "$home/config/supervision-handoff-ack"
   : > "$home/hook.own-group"
   printf 'project=demo\nwindow=fm-other\nharness=claude\n' > "$home/state/other.meta"
   FM_SUPERVISION_HANDOFF_RETRY_SECONDS=3 FM_SUPERVISION_HOST_PARK_SECONDS=3600 \
-    FM_TEST_SUPERVISION_HOST_CLOCK="$home/park-clock" start_hook_session "$home"
+    FM_TEST_SUPERVISION_HOST_CLOCK="$home/park-clock" start_hook_session "$home" "${2:-}"
   turn_end "$home"
   wait_until 150 watcher_live "$home" || fail "$mode: no initial watcher"
   if [ "$mode" = boundary ]; then

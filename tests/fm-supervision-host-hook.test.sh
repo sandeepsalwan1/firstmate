@@ -45,6 +45,8 @@ test_lost_boundary_handoff() { assert_lost_handoff_keeps_watching boundary; }
 
 test_lost_pass_through_handoff() { assert_lost_handoff_keeps_watching pass-through; }
 
+test_lost_pass_through_handoff_with_inferred_home() { assert_lost_handoff_keeps_watching pass-through inferred-home; }
+
 
 # A close that turns main-only at its turn hands back through the same opt-in
 # path and must keep its pass-through row too. The hand-back stops the successor
@@ -694,6 +696,7 @@ fm_test_run \
   test_returned_driver_is_caught_away \
   test_lost_boundary_handoff \
   test_lost_pass_through_handoff \
+  test_lost_pass_through_handoff_with_inferred_home \
   test_acknowledged_handoff_at_the_turn_keeps_the_pass_through_row \
   test_handoff_retry_respects_the_receiving_pane \
   test_handoff_retry_reaches_the_receiving_herdr_pane \
