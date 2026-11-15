@@ -859,6 +859,43 @@ EOF
   pass "fm-startup-network: a held publish lock ends the worker inside its budget with a failed-rerun record"
 }
 
+test_summary_timeout_preserves_checks_and_reaps_its_producer() {
+  local rec home root log worker producer waited=0 report
+  rec=$(new_world summary-bound)
+  IFS='|' read -r home root log <<EOF
+$rec
+EOF
+  printf '%s\n' $$ > "$home/state/.lock"
+  rm -f "$root/bin/fm-fleet-snapshot.sh"
+  cat > "$root/bin/fm-fleet-snapshot.sh" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$$" > "$FM_TEST_SUMMARY_PID"
+exec sleep 30
+SH
+  chmod +x "$root/bin/fm-fleet-snapshot.sh"
+  FM_FAKE_BOOTSTRAP_LOG="$log" FM_TEST_SUMMARY_PID="$home/summary.pid" \
+    FM_HOME_SUMMARY_TIMEOUT=30 FM_STARTUP_NETWORK_TIMEOUT=2 \
+    run_stage "$home" "$root" start --locked 1 --harvest-pid $$
+  worker=$(sed -n 's/^pid=//p' "$home/state/.startup-network.status")
+  run_stage "$home" "$root" wait 10 >/dev/null || fail "mandatory checks never published"
+  report=$(run_stage "$home" "$root" report)
+  assert_contains "$report" "completed off the startup path" "mandatory checks did not finish"
+  run_stage "$home" "$root" harvest --pid $$ >/dev/null
+  [ "$(sed -n 's/^state=//p' "$home/state/.startup-network.status")" = 'done' ] \
+    || fail "an optional summary failure changed the mandatory verdict"
+  while [ ! -s "$home/summary.pid" ] && [ "$waited" -lt 50 ]; do
+    sleep 0.1
+    waited=$((waited + 1))
+  done
+  [ -s "$home/summary.pid" ] || fail "the locked worker never started the summary"
+  producer=$(cat "$home/summary.pid")
+  await_pid_exit "$worker" 100 || fail "the worker did not reap its bounded summary"
+  await_pid_exit "$producer" 20 || fail "the summary producer outlived its timer"
+  assert_grep 'deadline' "$home/state/.home-summary-refresh.log" "the summary timeout was not recorded"
+  pass "optional summary timeout preserves mandatory checks and leaves no producer running"
+}
+
+test_summary_timeout_preserves_checks_and_reaps_its_producer
 test_wait_fails_without_a_published_stage
 test_start_returns_without_holding_the_callers_stdout
 test_harvest_acknowledgement_suppresses_the_wake_and_no_claim_produces_it

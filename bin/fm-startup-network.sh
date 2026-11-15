@@ -15,6 +15,8 @@
 # time, or as a durable wake when it does not. The locked startup's bounded
 # inactive-outcome scan also runs here because its local current-state reads can
 # be just as slow; that scan publishes its own findings to the durable wake queue.
+# The optional home-summary refresh runs beside those checks under its own
+# deadline, capped by the remaining stage budget, and never delays their report.
 #
 # WHAT IS PRESERVED. Nothing is dropped. bin/fm-bootstrap.sh remains the single
 # owner of every network sweep and still runs all of them, unchanged, via its
@@ -480,7 +482,7 @@ publish_lock_held() {  # <generation> <phases> <locked> <started> <lockdir> <out
 }
 
 cmd_run() {  # <locked> <lock-pid> <generation>
-  local locked=$1 lock_pid=$2 generation=$3 phases started budget out rc sweep_locked=0 downgraded=0 internal=0 lease_held=0 timings stage_started stage_deadline
+  local locked=$1 lock_pid=$2 generation=$3 phases started budget out rc sweep_locked=0 downgraded=0 internal=0 lease_held=0 timings stage_started stage_deadline summary_pid='' summary_budget
   mkdir -p "$STATE" 2>/dev/null || return 1
   started=$(now)
   budget=$(stage_budget)
@@ -574,6 +576,15 @@ EOF
   # The sweeps get whatever the lock waits above left of the stage budget.
   budget=$(seconds_until "$stage_deadline")
   if [ "$sweep_locked" -eq 1 ]; then
+    summary_budget=${FM_HOME_SUMMARY_TIMEOUT:-60}
+    case "$summary_budget" in ''|*[!0-9]*|0) summary_budget=60 ;; esac
+    [ "$summary_budget" -le "$budget" ] || summary_budget=$budget
+    # Keep its timer outside the scan group so a scan timeout cannot orphan
+    # the summary producer's separately bounded process group.
+    FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_HOME_SUMMARY_IF_IDLE=1 \
+      FM_HOME_SUMMARY_TIMEOUT="$summary_budget" \
+      "$SCRIPT_DIR/fm-home-summary-refresh.sh" --best-effort >/dev/null 2>&1 </dev/null &
+    summary_pid=$!
     # shellcheck disable=SC2016  # Child-shell variables expand inside the bound.
     fm_run_timed "$budget" env FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
       FM_BOOTSTRAP_NETWORK=only FM_BOOTSTRAP_NETWORK_LOCK_PID="$lock_pid" \
@@ -608,6 +619,7 @@ EOF
       ;;
   esac
   rc=$?
+  [ -z "$summary_pid" ] || wait "$summary_pid" 2>/dev/null || true
   run_cleanup "$out" "$timings"
   return "$rc"
 }

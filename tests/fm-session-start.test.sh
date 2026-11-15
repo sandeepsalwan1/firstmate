@@ -772,10 +772,66 @@ write_omp_loaded_markers() {
   printf '%s\n%s\n' "$version" "$pid" > "$home/state/.omp-turnend-extension-loaded"
 }
 
+test_home_summary_refresh_does_not_block_the_digest() {
+  local rec root home fakebin out file waited=0 network_done=0
+  rec=$(new_world deferred-home-summary)
+  IFS='|' read -r root home fakebin <<EOF
+$rec
+EOF
+  make_fake_toolchain "$fakebin"
+  make_fake_ps_claude "$fakebin"
+  mkdir -p "$root/bin"
+  ln -s "$ROOT/docs" "$root/docs"
+  for file in "$ROOT"/bin/*.sh; do
+    ln -s "$file" "$root/bin/$(basename "$file")"
+  done
+  rm -f "$root/bin/fm-fleet-snapshot.sh"
+  cat > "$root/bin/fm-fleet-snapshot.sh" <<'SH'
+#!/usr/bin/env bash
+if [ "${1:-}" = --secondmate-home-summary ]; then
+  printf '%s\n' "$$" > "$FM_TEST_SUMMARY_STARTED"
+  while [ ! -f "$FM_TEST_SUMMARY_RELEASE" ]; do sleep 0.1; done
+fi
+exec "$FM_TEST_SUMMARY_PRODUCER" "$@"
+SH
+  chmod +x "$root/bin/fm-fleet-snapshot.sh"
+  out=$(SESSION_START="$root/bin/fm-session-start.sh" \
+    FM_FAKE_HARNESS_PID="$SESSION_START_TEST_HARNESS_PID" \
+    FM_TEST_SUMMARY_STARTED="$home/summary.started" FM_TEST_SUMMARY_RELEASE="$home/summary.release" \
+    FM_TEST_SUMMARY_PRODUCER="$ROOT/bin/fm-fleet-snapshot.sh" \
+    FM_HOME_SUMMARY_TIMEOUT=20 FM_STARTUP_NETWORK_TIMEOUT=20 FM_SESSION_START_TIMEOUT=8 \
+    run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  wait_for_network_stage "$home" "$root" 2 >/dev/null && network_done=1
+  : > "$home/summary.release"
+  assert_contains "$out" "NEXT STEP" "a gated optional summary truncated the startup digest"
+  assert_contains "$out" "CONTEXT" "deferring the summary lost mandatory context"
+  [ -f "$home/summary.started" ] || fail "the full locked start never launched its summary producer"
+  [ "$network_done" -eq 1 ] || fail "mandatory checks waited for the optional summary"
+  while [ ! -f "$home/state/home-summary.json" ] && [ "$waited" -lt 100 ]; do
+    sleep 0.1
+    waited=$((waited + 1))
+  done
+  jq -e --arg home "$home" '.schema == "fm-secondmate-home-summary.v1" and .home == $home' \
+    "$home/state/home-summary.json" >/dev/null || fail "the deferred summary never published"
+
+  mv "$home/summary.started" "$home/summary.started.before-reemit"
+  mv "$home/state/home-summary.json" "$home/state/home-summary.before-reemit.json"
+  FM_HOME="$home" FM_ROOT_OVERRIDE="$root" PATH="$fakebin:$BASE_PATH" \
+    FM_FAKE_HARNESS_PID=$$ FM_TEST_SUMMARY_STARTED="$home/summary.started" \
+    FM_TEST_SUMMARY_RELEASE="$home/summary.release" \
+    FM_TEST_SUMMARY_PRODUCER="$ROOT/bin/fm-fleet-snapshot.sh" \
+    env -u CLAUDECODE -u PI_CODING_AGENT -u FM_PI_HARNESS -u GROK_AGENT \
+    "$root/bin/fm-session-start.sh" --reemit >/dev/null
+  wait_for_network_stage "$home" "$root" 10 >/dev/null || fail "reemit probe never finished"
+  assert_absent "$home/summary.started" "context reemit refreshed the home summary"
+  assert_absent "$home/state/home-summary.json" "context reemit republished the home summary"
+  pass "optional home summary runs off the digest path and a context reemit never repeats it"
+}
+
 # --- context digest: absent vs empty vs present -----------------------------
 
 test_context_digest_absent_empty_present() {
-  local rec root home fakebin out
+  local rec root home fakebin out waited=0
   rec=$(new_world context-digest)
   IFS='|' read -r root home fakebin <<EOF
 $rec
@@ -787,8 +843,13 @@ EOF
   : > "$home/data/captain.md"
   # secondmates.md, captain-shared.md, and learnings.md deliberately absent
 
-  out=$(run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  out=$(FM_FAKE_HARNESS_PID="$SESSION_START_TEST_HARNESS_PID" \
+    run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
 
+  while [ ! -f "$home/state/home-summary.json" ] && [ "$waited" -lt 100 ]; do
+    sleep 0.1
+    waited=$((waited + 1))
+  done
   jq -e --arg home "$home" '
     .schema == "fm-secondmate-home-summary.v1"
     and .home == $home
@@ -1966,6 +2027,8 @@ SH
     "a read-only session did not declare its skipped network checks"
   assert_absent "$home/state/.startup-network.status" \
     "a read-only session started the deferred stage it has no authority for"
+  assert_absent "$home/state/home-summary.json" \
+    "a read-only session refreshed the home summary"
   pass "session start: a read-only session declares its skipped network checks rather than dropping them"
 }
 
@@ -3094,6 +3157,7 @@ EOF
   pass "session start rejects Pi loaded markers from previous sessions"
 }
 
+test_home_summary_refresh_does_not_block_the_digest
 test_context_digest_absent_empty_present
 test_lock_refusal_read_only_path
 test_lock_write_failure_read_only_path
