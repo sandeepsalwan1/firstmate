@@ -241,6 +241,18 @@ esac
 
 [ "$ACTOR" != branch ] || require_branch_eligible_rows || exit 1
 
+if [ "$ACTOR" = main ] && [ -z "$ACK_THROUGH" ]; then
+  pending_notes=
+  for note in "$STATE"/inbox/*.note; do
+    [ -f "$note" ] || continue
+    id=${note##*/}
+    pending_notes=${pending_notes:+"$pending_notes "}${id%.note}
+  done
+  if [ -n "$pending_notes" ]; then
+    printf 'Captain inbox before WAKE_ACK_REQUIRED: %s. Read bin/fm-inbox.sh drain, handle each note, and acknowledge its ID.\n' "$pending_notes" >&2
+  fi
+fi
+
 # Defense in depth for the supervision chain: this script runs at the top of
 # every wake-handling and recovery turn, so assert supervision health here too. A
 # lapsed supervision chain then surfaces on a plain drain-and-handle turn, not
@@ -256,20 +268,15 @@ assert_watcher_liveness() {
   "$SCRIPT_DIR/fm-guard.sh" || true
 }
 
-# Mark presentation-stage inactive terminal outcomes only after the handling
-# turn has completed and before this acknowledgement consumes its queue rows.
-# The helper ignores non-presentation and legacy keys, so this is a narrow
-# receipt path rather than a second interpretation of general check wakes.
-inactive_outcome_fingerprints() { # <sequence> <key-prefix> [<rows-file>]
+scoped_wake_keys() { # <sequence> <key-prefix> [<rows-file>]
   local cutoff=$1 prefix=$2 rows=${3:-} epoch seq kind key payload
   while IFS=$(printf '\t') read -r epoch seq kind key payload; do
     [ "$kind" = check ] || continue
     case "$seq" in ''|*[!0-9]*) continue ;; esac
     [ "$seq" -le "$cutoff" ] || continue
+    case "$key" in "$prefix"*) ;; *) continue ;; esac
     if [ -n "$rows" ] && ! grep -qxF "$seq" "$rows"; then continue; fi
-    case "$key" in
-      "$prefix"*) printf '%s\n' "${key#"$prefix"}" ;;
-    esac
+    printf '%s\n' "${key#"$prefix"}"
   done < "$FM_WAKE_QUEUE"
 }
 
@@ -860,10 +867,11 @@ rotate_scratch_locked
 
 if [ -n "$ACK_THROUGH" ]; then
   if [ "$ACTOR" = branch ]; then
-    PRESENTED_MAX=$(presented_max_row "$ELIGIBLE_ROWS_FILE") || exit 1
+    ack_rows=$ELIGIBLE_ROWS_FILE
   else
-    PRESENTED_MAX=$(presented_max_row "$MAIN_ROWS_FILE") || exit 1
+    ack_rows=$MAIN_ROWS_FILE
   fi
+  PRESENTED_MAX=$(presented_max_row "$ack_rows") || exit 1
   if [ "$ACTOR" = main ]; then
     # Preserve main's original whole-cutoff acknowledgement contract: a direct
     # or replayed main ack still owns every unreserved row through its cutoff,
@@ -883,16 +891,26 @@ if [ -n "$ACK_THROUGH" ]; then
     # sequences it consumes. Otherwise the receipt stays pending and every
     # later reconcile scan re-queues the same fingerprint. Attended, a grant
     # names no check row and both scans find nothing.
-    ACK_FINGERPRINTS=$(inactive_outcome_fingerprints "$ACK_THROUGH" 'inactive-outcome:' "$ELIGIBLE_ROWS_FILE") || exit 1
-    ACK_NOTICE_FINGERPRINTS=$(inactive_outcome_fingerprints "$ACK_THROUGH" 'inactive-reconcile:' "$ELIGIBLE_ROWS_FILE") || exit 1
+    ACK_FINGERPRINTS=$(scoped_wake_keys "$ACK_THROUGH" 'inactive-outcome:' "$ELIGIBLE_ROWS_FILE") || exit 1
+    ACK_NOTICE_FINGERPRINTS=$(scoped_wake_keys "$ACK_THROUGH" 'inactive-reconcile:' "$ELIGIBLE_ROWS_FILE") || exit 1
   else
     if { [ -e "$MAIN_ROWS_FILE" ] || [ -L "$MAIN_ROWS_FILE" ]; } \
       && ! rows_file_valid "$MAIN_ROWS_FILE"; then
       echo "wake drain: main acknowledgement has an invalid presented-row claim" >&2
       exit 1
     fi
-    ACK_FINGERPRINTS=$(inactive_outcome_fingerprints "$ACK_THROUGH" 'inactive-outcome:' "$MAIN_ROWS_FILE") || exit 1
-    ACK_NOTICE_FINGERPRINTS=$(inactive_outcome_fingerprints "$ACK_THROUGH" 'inactive-reconcile:' "$MAIN_ROWS_FILE") || exit 1
+    ACK_FINGERPRINTS=$(scoped_wake_keys "$ACK_THROUGH" 'inactive-outcome:' "$MAIN_ROWS_FILE") || exit 1
+    ACK_NOTICE_FINGERPRINTS=$(scoped_wake_keys "$ACK_THROUGH" 'inactive-reconcile:' "$MAIN_ROWS_FILE") || exit 1
+  fi
+  if [ -s "$ack_rows" ]; then
+    inbox_keys=$(scoped_wake_keys "$ACK_THROUGH" inbox: "$ack_rows") || exit 1
+    while IFS= read -r id; do
+      case "$id" in ''|*..*|*[!a-zA-Z0-9._-]*) continue ;; esac
+      if [ -f "$STATE/inbox/$id.note" ] || { [ -f "$STATE/inbox/.announced/$id" ] && [ ! -f "$STATE/inbox/handled/$id.note" ]; }; then
+        printf 'WAKE_ACK_REQUIRED: captain inbox note %s has no individual acknowledgement. Read bin/fm-inbox.sh drain, handle the note, then run bin/fm-inbox.sh drain --ack %s before retrying the batch.\n' "$id" "$id" >&2
+        exit 1
+      fi
+    done <<< "$inbox_keys"
   fi
   fm_lock_release "$FM_WAKE_QUEUE_LOCK"
   DRAIN_LOCK_HELD=false

@@ -290,6 +290,14 @@ fm_supervision_model() {
     autoarm|extension|persistent) printf '%s\n' "$FM_SUPERVISION_MODEL"; return 0 ;;
   esac
   harness=$("$FM_WAKE_LIB_DIR/fm-harness.sh" 2>/dev/null || printf unknown)
+  if [ "$harness" = unknown ] && [ -n "${1:-}" ]; then
+    _fm_wake_require_session_lock
+    fm_session_lock_inspect "$1"
+    if [ "$FM_LOCK_INSPECT_STATE" = held ]; then
+      harness=$("$FM_WAKE_LIB_DIR/fm-harness.sh" ancestry "$FM_LOCK_INSPECT_PID" 2>/dev/null) || harness=unknown
+      harness=${harness##* }
+    fi
+  fi
   case "$harness" in
     claude|cursor|agy) printf 'autoarm\n' ;;
     codex)
@@ -516,7 +524,7 @@ fm_watcher_supervision_verdict() {
     ''|*[!0-9]*) ;;
     *) [ "$age" -lt "$grace" ] && fresh=true ;;
   esac
-  model=$(fm_supervision_model)
+  model=$(fm_supervision_model "$state")
   if [ "$model" = autoarm ]; then
     if [ "$fresh" = true ] || fm_autoarm_midturn_healthy "$state" "$grace"; then
       FM_WATCHER_VERDICT_OK=true

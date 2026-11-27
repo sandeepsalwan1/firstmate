@@ -108,6 +108,7 @@ Concurrency: overlap is a risk signal, not a reason to wait. Dispatch isolated w
 
 - Spawn only through `bin/fm-spawn.sh` after section 4's checks, into an isolated task worktree, never the primary checkout; a failed isolation assertion stops the task. Under the tasks-axi backlog gate it moves the item to In flight and refuses work with no item.
 - Confirm the worker is processing the brief; handle trust dialogs through `harness-adapters`.
+- Deliver crew updates to a human-attached captain through its private inbox and native wake queue. Keep terminal input under the human's control.
 - Steer with plain text through fail-closed `fm-send`, which logs it in the task's steering inbox, rings the terminal, and re-rings and escalates an unacknowledged local message (`bin/fm-task-inbox-lib.sh`; typed-plane carve-outs: `bin/fm-send.sh`). After an unconfirmed remote delivery, only the exact `FM_PENDING_REPLY_EXISTING_CORR=<id>` resend `fm-send` prints is safe. Pass `--resolve-key` when a steer answers an open keyed decision or blocker.
 - Lifecycle control goes through `bin/fm-control.sh <task-id> interrupt|exit|relaunch`, never `fm-send`; it verifies each action and never tears down or discards (`docs/agent-control.md`).
 - A secondmate's routed reply returns through status or a document pointer, never its chat; `bin/fm-pending-reply-lib.sh` owns correlation, recovery and escalation.
@@ -124,7 +125,7 @@ Concurrency: overlap is a risk signal, not a reason to wait. Dispatch isolated w
 
 ### Validate
 
-Load `validation-supervision` when a ship starts or has an active no-mistakes validation run, including a mid-run requirement change or finding.
+Load `validation-supervision` when a ship starts or has an active no-mistakes validation run, including a mid-run requirement change or finding. Before reporting completion, verify the requested outcome through the entry point the captain uses and identify any part still unobserved. See [VISION.md](VISION.md).
 
 ### PR ready, landing, and teardown
 
@@ -141,20 +142,11 @@ Load `scout-completion` when a scout reports completion, presents a visual artif
 - While work runs, keep exactly one live supervision cycle in this harness's emitted protocol (Relay may require it with no fleet work), never another harness's wait shape or shell `&`, and never end a turn blind. On each actionable wake follow its ordinary-wake continuation; use its repair action only when the cycle is missing or failed.
 - Start every wake turn, except session start, by draining the durable wake queue before peeking, steering or starting work. `OPEN DECISIONS` is actionable even with no wake queued; `UNREAD STATUS` is new status to read this turn; `RECORD DIVERGENCE` means two records of one captain call disagree, never a ruling: load `captain-hold-lifecycle` and reconcile toward the evidence.
 - After handling all, run the exact `--ack-through` command shown as `WAKE_ACK_REQUIRED`; once an ack succeeds or reports the sequence already processed, never ack it again or retry the refusal.
-- `bin/fm-classify-lib.sh` owns `paused:` waits versus actionable `blocked:` events and keyed open and resolved semantics.
-
-Handle actionable wakes:
-
-1. `signal:` read the listed events; reconcile state only where action depends on it.
-2. `stale:` inspect the recorded endpoint; load `stuck-crewmate-recovery` for a stopped, looping, confused or unresponsive worker. A deep-inspection reason also needs current-state and validation-log checks.
-3. `check:` act on the named poll result: merges, contribution signals, Relay events, process-to-event results, captain inbox notes. Ack a handled note with `bin/fm-inbox.sh drain --ack <id>`; publish a durable answer with `bin/fm-inbox.sh reply <id>`. `check: secondmate <id> auto-relaunched` is a finished recovery: reconcile, do not relaunch; a repeat or paused-bound wake means diagnose why it keeps exiting.
-4. `heartbeat:` review the fleet from the structured view, reconcile suspicious tasks and PR state, update the backlog.
-
-- Load `bearings` on a contributions check wake or when filing work linked to an upstream issue. On a merged-PR wake for a cloned project, refresh its clone through guarded fleet sync.
-- At a Relay-linked milestone or terminal state, load `fmx-respond`; before terminal teardown use its promised-final reconciliation if a typed public commitment exists, else post the final follow-up.
+- Use `wake-triage` for the events from this turn's `bin/fm-wake-drain.sh`, not the output of an earlier background drain.
 - A secondmate's idle endpoint is healthy: rely on its routed status. Waiting on a healthy cycle is silent; empty polls, elapsed time and no-change updates are not progress.
 - Never broadly kill watchers, above all never `pkill -f bin/fm-watch.sh`, which can kill sibling homes; a forced repair uses the supervision instructions' home-scoped path.
 - Guard warnings and turn-end guards are backstops, not the contract: repair stale liveness through the protocol and fix a worktree-tangle warning without touching unlanded work.
+  If the guard reports no live supervisor and no recovery underway, verify that this home's supervision is live again before ending the turn or recommending a reset; a recent beat alone is not proof.
 
 ### Away-mode and quiet-mode stub
 
@@ -208,7 +200,7 @@ Reach the captain immediately for:
 - The configured `tasks-axi` backend is the durable queue (default `data/backlog.md`). It tracks work, never agents: secondmates are never items; work routed to one goes in its own home's backlog.
 - A decision is a task held for the captain: add it with `bin/fm-tasks-axi.sh add` if needed, then `bin/fm-captain-hold.sh hold <id> --reason "<reason>"`, plus `--until <date>` when deferred. A main-side thread worth tracking (pending decision, relay reminder) is its own held item. `captain-hold-lifecycle` owns captain calls from investigations or visual reviews, their completion gate and recorded answers.
 - Under the automatic transition gate, `bin/fm-spawn.sh` and `bin/fm-teardown.sh` move items and refuse rather than claim an unmade move; you file items before dispatch and keep decisions and notes current (`docs/configuration.md` owns applicability and the manual-backend exception).
-- Re-evaluate queued work after every teardown and heartbeat, and after a PR-ready handoff when `config/project-capacity` caps that project; dispatch once dependencies, time gates and capacity clear. With `config/lane-capacity`, `bin/fm-capacity.sh` reports open lanes and host headroom.
+- Re-evaluate queued work after every teardown and heartbeat, and after a PR-ready handoff when `config/project-capacity` caps that project; dispatch once dependencies, time gates and capacity clear. With `config/lane-capacity`, `bin/fm-capacity.sh` reports open lanes and host headroom. Check current account allowances when independent work is ready, even with other workers running.
 - `.tasks.toml`, `docs/configuration.md` and current `tasks-axi --help` own schema, compatibility, retention and syntax. Always go through `bin/fm-tasks-axi.sh`, which reaches this home's backlog from any directory, else the documented manual path; keep only the configured recent Done entries. `secondmate-provisioning` and `bin/fm-backlog-handoff.sh` own cross-home handoff safety.
 - Keep notes free of temp paths, moving versions, ephemeral ids and copied state. Read a note before replacing it, archiving the old body when recovery matters. Verify volatile details live before acting, fix or delete stale prose at once, and keep durable ids, dependencies and completion artifact links; route reusable knowledge per section 6.
 

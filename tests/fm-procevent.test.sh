@@ -1898,6 +1898,13 @@ wait "$restart_cut_start_pid" || fail "the restart-cut source did not complete"
 pe "$HW" retire restart-cut-src >/dev/null \
   || fail "the restart-cut registration was not retired"
 
+pe "$HW" reconcile > "$TMP_ROOT/restart-cut-reconcile.out" &
+concurrent_reconcile=$!
+pe "$HW" reconcile >/dev/null || fail "could not reconcile the pending result"
+wait "$concurrent_reconcile" || fail "concurrent reconciliation failed"
+[ "$(wake_payloads "$HW" | grep -Fxc 'check: procevent lavish restart-cut-src 1')" = 1 ] \
+  || fail "reconciliation duplicated the pending wake before its drain"
+
 # Drain the wake without handling it: the end-user experience of a session
 # reading the wake queue at turn end without yet acting on this specific line.
 mv "$HW/state/.wake-queue" "$HW/state/.wake-queue.drained-unhandled"

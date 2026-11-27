@@ -544,3 +544,38 @@ run_inbox "$home" drain --ack "$did" >/dev/null || fail "drain --ack failed"
 assert_absent "$home/state/inbox/$did.note" "acked note leaves pending"
 assert_present "$home/state/inbox/handled/$did.note" "acked note is in handled"
 pass "drain --ack still moves the note to handled"
+
+run_wake() {
+  local home=$1
+  shift
+  FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
+    FM_CONFIG_OVERRIDE="$home/config" "$ROOT/bin/fm-wake-drain.sh" "$@"
+}
+
+home=$(make_home filtered-wake)
+first=$(run_inbox "$home" note --json "first message" | json_get id)
+second=$(run_inbox "$home" note --json "second message" | json_get id)
+filtered=$(run_wake "$home" 2>&1 | grep -E 'WAKE_ACK_REQUIRED|mark-processed --through')
+cutoff=$(cat "$home/state/.wake-queue.seq")
+generation=$(cat "$home/state/.watcher-down")
+ack=(--ack-through "$cutoff" --recovery-generation "${generation##*:}")
+snapshot=$(cat "$home/state/.wake-queue")
+if run_wake "$home" "${ack[@]}" >"$home/refused" 2>&1; then
+  fail "filtered batch acknowledgement consumed a pending captain inbox note"
+fi
+assert_equals "$snapshot" "$(cat "$home/state/.wake-queue")" "refusal preserves ordered rows"
+assert_contains "$filtered" "$first" "filtered output identifies first note"
+assert_contains "$filtered" "$second" "filtered output identifies second note"
+assert_contains "$(cat "$home/refused")" "$first" "refusal identifies missing inbox receipt"
+run_inbox "$home" reply "$first" "answer" >/dev/null
+run_inbox "$home" drain --ack "$first" >/dev/null
+if run_wake "$home" "${ack[@]}" >/dev/null 2>&1; then
+  fail "one handled note released both wakes"
+fi
+assert_equals "$snapshot" "$(cat "$home/state/.wake-queue")" "retry retains ordered rows"
+later=$(run_inbox "$home" note --json "arrived after the cutoff" | json_get id)
+run_inbox "$home" drain --ack "$second" >/dev/null
+run_wake "$home" "${ack[@]}" >/dev/null 2>&1 || fail "two receipts should release the original batch"
+assert_equals "1" "$(count_wakes "$home")" "newer work stays queued"
+assert_contains "$(cat "$home/state/.wake-queue")" "$later" "newer note keeps its wake"
+printf 'ok: filtered captain wake preserves notes until individually handled\n'

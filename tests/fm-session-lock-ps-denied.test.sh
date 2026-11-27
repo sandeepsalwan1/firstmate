@@ -544,6 +544,32 @@ SH
 # Build a real parent/child tree: a parent process NAMED claude (a bash
 # symlink), a child shell whose PATH shadows ps with a denied stub, running
 # the real platform provider against real pids.
+test_owned_session_with_direct_pid_lookup() {
+  local dir fakebin real_ps
+  real_ps=$(command -v ps)
+  if [ "$("$real_ps" -o pid= -q "$$" 2>/dev/null | tr -d ' ')" != "$$" ]; then
+    printf '%s\n' "SKIP direct PID lookup unavailable on this ps"
+    return
+  fi
+  dir="$TMP_ROOT/direct-pid"
+  fakebin=$(fm_fakebin "$dir")
+  ln -s "$(command -v bash)" "$fakebin/claude"
+  cat > "$fakebin/ps" <<'SH'
+#!/usr/bin/env bash
+for arg do
+  [ "$arg" != -p ] || exit 1
+done
+exec "$FM_REAL_PS" "$@"
+SH
+  chmod +x "$fakebin/ps"
+  FM_REAL_PS="$real_ps" PATH="$fakebin:$PATH" "$fakebin/claude" -c '
+    printf "%s\n" "$$" > "$2/.lock"
+    . "$1"
+    fm_session_lock_owned_by_self "$2"
+  ' _ "$LIB" "$dir" || fail "direct PID lookup did not recognize the live primary"
+  printf '%s\n' "OK direct PID lookup recognizes the live primary without scanning the process table"
+}
+
 test_e2e_real_tree_with_blocked_ps() {
   # The real Darwin provider needs python3; without it there is nothing
   # real to drive, so the case skips rather than fails.
@@ -969,6 +995,7 @@ test_denied_ps_still_finds_the_harness
 test_denied_ps_without_provider_fails_closed
 test_denied_ps_rejects_a_foreign_chain
 test_ps_primary_never_touches_the_provider
+test_owned_session_with_direct_pid_lookup
 test_e2e_real_tree_with_blocked_ps
 test_procinfo_helper_reports_real_facts
 test_procinfo_helper_fails_closed

@@ -677,7 +677,7 @@ validate_native_effort() {
   [ "$effort" = ultra ] || return 0
   case "$harness" in
     codex)
-      case "$model" in openai.gpt-6.1-sol | gpt-6.1-sol) return 0 ;; esac
+      case "$model" in openai.gpt-6.2-sol | gpt-6.2-sol | openai.gpt-6.2-astra | gpt-6.2-astra | openai.gpt-6.1-sol | gpt-6.1-sol) return 0 ;; esac
       ;;
     pi|pi-signed)
       case "$model" in codex-native/?*) return 0 ;; esac

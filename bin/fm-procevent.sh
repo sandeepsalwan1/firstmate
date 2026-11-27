@@ -804,13 +804,8 @@ cmd_register_extension() {
   printf 'retire: bin/fm-procevent.sh retire %s --if-owner %s\n' "$id" "$registration_token"
 }
 
-# Publish every durably captured result with no handled acknowledgement yet.
-# Capture already happened, so this only turns durable state into durable
-# events - and it republishes on every call regardless of any earlier
-# publication, so a result stays eligible for re-announcement across restarts
-# and drains until `fm_procevent_mark_handled` records it.
 publish_result() {  # <result-file>
-  local result=$1 id seq adapter line status=1 owner_task='' message='' record=''
+  local result=$1 id seq adapter line key status=1 owner_task='' message='' record=''
   local ring_backend ring_target ring_meta inbox_dir handled_dir pre_existing existing new_record
   id=$(fm_procevent_result_source_id "$result")
   seq=$(fm_procevent_result_sequence "$result")
@@ -892,8 +887,17 @@ EOF
       esac
     fi
     unset FM_PROCEVENT_CAPTURE_SOURCE_LOCK_HELD
-    if fm_wake_append check "procevent:$id:$seq" "check: $line"; then
-      status=0
+    key="procevent:$id:$seq"
+    if fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK"; then
+      if [ -e "$FM_WAKE_QUEUE" ]; then
+        fm_wake_queued_carries_locked check "$key" "check: $line"
+        status=$?
+      fi
+      if [ "$status" -eq 1 ]; then
+        fm_wake_append_locked check "$key" "check: $line"
+        status=$?
+      fi
+      fm_lock_release "$FM_WAKE_QUEUE_LOCK"
     fi
   fi
   fm_procevent_source_lock_release "$id"

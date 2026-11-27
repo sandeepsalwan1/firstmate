@@ -572,6 +572,56 @@ test_successor_close_during_main_turn_is_delivered_at_the_next_turn_end() {
 }
 
 
+test_recovery_grants_only_unclaimed_routine_rows() {
+  local home
+  home=$(make_primary_home hook-partial-claim)
+  ln -s "$ROOT/.agents" "$home/.agents"
+  printf 'project=demo\nwindow=fm-beta\nharness=claude\n' > "$home/state/beta.meta"
+  append_wake "$home/state" signal beta.status 'working: already presented to main'
+  main_drain "$home" >/dev/null
+  append_wake "$home/state" signal demo.status 'working: fresh routine'
+  start_hook_session "$home"
+  turn_end "$home"
+  wait_until 250 handled_at_least "$home" 1 || fail "the supervisor did not handle the unclaimed row: $(cat "$home/hook.err" 2>/dev/null)"
+  assert_grep 'fresh routine' "$home/engine-drain.1" "the supervisor missed the new row"
+  assert_no_grep 'already presented to main' "$home/engine-drain.1" "the supervisor took main's row"
+  assert_grep 'already presented to main' "$home/state/.wake-queue" "main lost its acknowledgement"
+  stop_home_processes "$home"
+  printf 'ok - host+hook: mixed claim grants exactly the unclaimed routine row\n'
+}
+
+
+test_routine_row_queued_during_main_turn_is_handled_at_the_next_park() {
+  local home
+  home=$(make_primary_home hook-routine-resurface)
+  ln -s "$ROOT/.agents" "$home/.agents"
+  : > "$home/config/supervision-handoff-ack"
+  printf 'project=demo\nwindow=fm-beta\nharness=claude\n' > "$home/state/beta.meta"
+  start_hook_session "$home"
+  turn_end "$home"
+  wait_until 150 watcher_live "$home" || fail "routine resurface: the Stop hook never started a watcher cycle: $(cat "$home/hook.err" 2>/dev/null)"
+  append_status "$home" 'which export format?' needs-decision
+  wait_until_deadline 60 hook_exited "$home" || fail "routine resurface: the decision close never reached the Stop hook: $(cat "$home/state/.supervision-host.log")"
+  assert_rewoke_main "$home" "routine resurface (decision)"
+  main_drain "$home" >/dev/null
+  printf 'working [at=%s]: step two\n' "$(date +%s)" >> "$home/state/beta.status"
+  wait_until 250 grep -q 'beta.status' "$home/state/.wake-queue" || fail "fixture: the hand-back cycle never queued the routine update"
+  # shellcheck disable=SC2086 # the printed acknowledgement arguments
+  [ -z "$MAIN_ACK" ] || FM_HOME="$home" "$FAKE_CLAUDE" -c '"$0" "$@" >/dev/null 2>&1' "$ROOT/bin/fm-wake-drain.sh" $MAIN_ACK \
+    || fail "routine resurface: main's acknowledgement failed: $MAIN_ACK"
+  turn_end "$home"
+  wait_until_deadline 60 handled_at_least "$home" 1 \
+    || fail "routine resurface: the next park did not handle the routine row: $(cat "$home/state/.supervision-host.log"; cat "$home/hook.err" 2>/dev/null)"
+  sleep 2
+  ! hook_exited "$home" || fail "routine resurface: the next park rewoke main: $(cat "$home/hook.err")"
+  assert_no_re 'main-only	check: rearm-resurface' "$home/state/.supervision-host.log" "routine resurface: the resurface reached main"
+  assert_grep 'step two' "$home/engine-drain.1" "routine resurface: the engine turn did not drain the routine row"
+  ! grep -q 'beta.status' "$home/state/.wake-queue" || fail "routine resurface: the routine row is still queued"
+  stop_home_processes "$home"
+  pass "host+hook: a routine row queued during main's turn is handled at the next park without waking main"
+}
+
+
 # The live loop (2026-10-07): the successor a main-only pass-through leaves
 # for main shared the Stop hook's process group, so Claude's teardown of that
 # group after the exit-2 rewake stopped it mid-turn. The stop published
@@ -712,6 +762,8 @@ fm_test_run \
   test_successor_left_at_the_turn_survives_the_hook_process_group_teardown \
   test_claude_stop_hook_notifies_when_at_turn_downtime_write_fails \
   test_successor_close_during_main_turn_is_delivered_at_the_next_turn_end \
+  test_recovery_grants_only_unclaimed_routine_rows \
+  test_routine_row_queued_during_main_turn_is_handled_at_the_next_park \
   test_pass_through_successor_survives_the_hook_process_group_teardown \
   test_next_park_takes_over_the_cycle_a_pass_through_left_for_main \
   test_a_park_stopped_mid_take_over_leaves_the_take_over_to_the_next_park \

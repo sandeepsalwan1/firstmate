@@ -454,9 +454,9 @@ _fm_ps_exec_denied() {
 # Returning 1 means "no route can read this pid", which stops a walk
 # exactly as a dead pid always has: nothing here ever fabricates a field.
 fm_proc_info() {  # <pid>
-  local pid=$1 rc=0 out comm args ppid
+  local pid=$1 pid_selector=${2:--p} rc=0 out comm args ppid
   FM_PROC_COMM='' FM_PROC_ARGS='' FM_PROC_PPID=''
-  out=$(ps -o comm= -p "$pid" 2>/dev/null) || rc=$?
+  out=$(ps -o comm= "$pid_selector" "$pid" 2>/dev/null) || rc=$?
   case $rc in
     0) ;;
     1)
@@ -544,7 +544,7 @@ fm_proc_info() {  # <pid>
   # empty and the matcher below rejects it, exactly as it rejects a
   # comm it does not recognise.
   comm=$out
-  args=$(ps -o args= -p "$pid" 2>/dev/null) || return 1
+  args=$(ps -o args= "$pid_selector" "$pid" 2>/dev/null) || return 1
   # The ppid is a walk input, not an identity field. The identity the
   # matcher reads is comm and args, and both of those are fail-closed
   # above; a ppid that cannot be read only ends the ancestry walk one
@@ -556,7 +556,7 @@ fm_proc_info() {  # <pid>
   # grok and kimi harness suites pin that: their stubbed ps answers
   # comm= and args= and refuses every other question, so a ppid read
   # that failed had to leave the identity intact.
-  ppid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
+  ppid=$(ps -o ppid= "$pid_selector" "$pid" 2>/dev/null | tr -d ' ')
   case "$ppid" in ''|*[!0-9]*) ppid='' ;; esac
   FM_PROC_COMM=$comm FM_PROC_ARGS=$args FM_PROC_PPID=$ppid
   return 0
@@ -581,9 +581,12 @@ fm_proc_info() {  # <pid>
 # session cannot be read off the ancestry at all, so the whole contiguous run is
 # reported and the callers below decide what they need from it.
 fm_harness_ancestry_pids() {
-  local pid=$$ extending=0 printed=0
+  local pid=$$ extending=0 printed=0 pid_selector=-p
+  if [ "$(ps -o pid= -q "$pid" 2>/dev/null | tr -d ' ')" = "$pid" ]; then
+    pid_selector=-q
+  fi
   for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
-    fm_proc_info "$pid" || break
+    fm_proc_info "$pid" "$pid_selector" || break
     if fm_harness_process_matches "$FM_PROC_COMM" "$FM_PROC_ARGS"; then
       printf '%s\n' "$pid"
       printed=1

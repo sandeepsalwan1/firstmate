@@ -654,7 +654,10 @@ test_extension_handoff_with_live_session_is_healthy() {
 windows_table_fakebin() {  # <dir> <uname>
   local fakebin
   fakebin=$(fm_fakebin "$1")
-  printf '#!/usr/bin/env bash\nprintf "%%s\\n" %s\n' "$2" > "$fakebin/uname"
+  cat > "$fakebin/uname" <<SH
+#!/usr/bin/env bash
+if [ "\${1:-}" = -s ]; then printf '%s\n' '$2'; else exec "$(command -v uname)" "\$@"; fi
+SH
   cat > "$fakebin/ps" <<'SH'
 #!/usr/bin/env bash
 [ "$*" = -W ] || exec /bin/ps "$@"
@@ -995,6 +998,39 @@ test_pi_harness_routes_itself_to_the_extension_model() {
   pass "fm-guard stale banner: Pi and pi-signed primaries route themselves to the extension model"
 }
 
+test_external_guard_uses_live_home_owner() {
+  local dir home pid before after
+  dir=$(make_guard_case external-owner)
+  home=$(case_home "$dir")
+  printf '%s\n' 'import time' 'time.sleep(90)' > "$dir/claude"
+  python3 "$dir/claude" &
+  pid=$!
+  printf '%s\n' "$pid" > "$home/state/.lock"
+  touch "$home/state/.last-watcher-beat"
+  cat > "$dir/fm-harness.sh" <<'SH'
+#!/usr/bin/env bash
+if [ "${1:-}" = ancestry ]; then exec "$REAL_HARNESS" "$@"; fi
+printf 'unknown\n'
+SH
+  chmod +x "$dir/fm-harness.sh"
+  external_verdict() (
+    unset FM_SUPERVISION_MODEL
+    . "$ROOT/bin/fm-wake-lib.sh"
+    _fm_wake_require_session_lock
+    export REAL_HARNESS="$ROOT/bin/fm-harness.sh"
+    FM_WAKE_LIB_DIR=$dir
+    fm_watcher_supervision_verdict "$home/state" "$ROOT/bin/fm-watch.sh" 999 "$home" "$ROOT"
+    printf '%s' "$FM_WATCHER_VERDICT_OK"
+  )
+  before=$(external_verdict)
+  kill "$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+  after=$(external_verdict)
+  [ "$before/$after" = true/false ] || fail "external guard saw live/dead owner as $before/$after"
+  pass "external guard recognizes the live Claude owner and still flags its loss"
+}
+
+test_external_guard_uses_live_home_owner
 test_first_stale_call_prints_full_banner
 test_full_banner_names_quiet_mode_when_active
 test_repeated_same_episode_prints_reminder_only

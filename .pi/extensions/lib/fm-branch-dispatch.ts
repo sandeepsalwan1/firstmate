@@ -370,7 +370,7 @@ function spanIsDecisionOwned(
   return false;
 }
 
-export function scopeForUnreadWake(state: string, heartbeat: boolean, afk = false, attendedHost = false): UnreadWakeScope {
+export function scopeForUnreadWake(state: string, heartbeat: boolean, afk = false, attendedHost = false, recoveringMainClaims = false): UnreadWakeScope {
   let queue = "";
   try {
     queue = readFileSync(`${state}/.wake-queue`, "utf8");
@@ -380,6 +380,18 @@ export function scopeForUnreadWake(state: string, heartbeat: boolean, afk = fals
 
   const rows = queue.split(/\r?\n/).filter((line) => line.length > 0);
   if (rows.length === 0) return EMPTY_SCOPE;
+
+  const mainRows = new Set<string>();
+  if (recoveringMainClaims) {
+    try {
+      for (const seq of readFileSync(join(state, ".main-eligible-rows"), "utf8").trimEnd().split("\n")) {
+        if (!/^[0-9]+$/.test(seq)) return UNSAFE_SCOPE;
+        mainRows.add(seq);
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") return UNSAFE_SCOPE;
+    }
+  }
 
   const projects = new Set<string>();
   const metadata = new Map<string, string>();
@@ -547,6 +559,7 @@ export function scopeForUnreadWake(state: string, heartbeat: boolean, afk = fals
         if (!afk) continue;
       }
     }
+    if (mainRows.has(seq)) continue;
     projects.add(project);
     eligibleTasks.add(task);
     eligibleSeqs.push(seq);
@@ -597,7 +610,9 @@ export interface BranchOfferVerdict {
 // scopeForUnreadWake stopped letting a co-present check row veto the whole
 // scan. That relaxation is what lets an UNRELATED eligible signal/stale row
 // still reach the branch on this cycle; it must never also let a check-kind
-// trigger itself slip past main's delivery.
+// trigger itself slip past main's delivery. The watcher's downtime resurface
+// (`check: rearm-resurface`) is not one: it has no event of its own and only
+// re-presents queued rows, so the scan alone decides it.
 //
 // A signal close containing a needs-decision status file, or a stale close for
 // a captain-held task, gets the identical main-only treatment as a check-kind
@@ -610,8 +625,9 @@ export interface BranchOfferVerdict {
 // (scopeForUnreadWake owns the per-row rule).
 export function branchOfferForWake(state: string, message: string, afk: boolean, attendedHost = false): BranchOfferVerdict {
   const heartbeat = /^heartbeat($|:)/.test(message);
-  const isCheckTrigger = /^check:/.test(message);
-  const scope = scopeForUnreadWake(state, heartbeat, afk, attendedHost && !afk);
+  const isCheckTrigger = /^check:/.test(message) && message !== "check: rearm-resurface";
+  const recoveringMainClaims = attendedHost && !afk && message === "check: rearm-resurface";
+  const scope = scopeForUnreadWake(state, heartbeat, afk, attendedHost && !afk, recoveringMainClaims);
   const triggerKeys = /^signal:/.test(message)
     ? message
       .slice("signal:".length)

@@ -378,9 +378,9 @@ rules_err=$(jq -r --argjson verified_harnesses "$VERIFIED_HARNESSES" --arg provi
   def effort_ok($h; $m; $e):
     if $e == null then true
     elif ($e | type) != "string" then false
-    elif $e == "ultra" then (($h == "codex" and (["openai.gpt-6.1-sol","gpt-6.1-sol"] | index($m)) != null) or (($h == "pi" or $h == "pi-signed") and (($m | type) == "string") and ($m | startswith("codex-native/")) and ($m | length) > 13))
+    elif $e == "ultra" then (($h == "codex" and (["openai.gpt-6.2-sol","openai.gpt-6.2-astra","gpt-6.2-sol","gpt-6.2-astra","openai.gpt-6.1-sol","gpt-6.1-sol"] | index($m)) != null) or (($h == "pi" or $h == "pi-signed") and (($m | type) == "string") and ($m | startswith("codex-native/")) and ($m | length) > 13))
     elif $h == "claude" then (["low","medium","high","xhigh","max"] | index($e)) != null
-    elif $h == "codex" then ((["low","medium","high","xhigh"] | index($e)) != null or ($e == "max" and (["gpt-5.6-luna","openai.gpt-5.6-sol","openai.gpt-6-sol","openai.gpt-6.1-sol","gpt-6.1-sol"] | index($m)) != null))
+    elif $h == "codex" then ((["low","medium","high","xhigh"] | index($e)) != null or ($e == "max" and (["gpt-5.6-luna","openai.gpt-5.6-sol","openai.gpt-6-sol","openai.gpt-6.2-sol","openai.gpt-6.2-astra","gpt-6.2-sol","gpt-6.2-astra","openai.gpt-6.1-sol","gpt-6.1-sol"] | index($m)) != null))
     elif $h == "grok" or $h == "agy" then (["low","medium","high"] | index($e)) != null
     elif $h == "pi" or $h == "pi-signed" or $h == "omp" or $h == "muse" then (["low","medium","high","xhigh","max"] | index($e)) != null
     elif $h == "rovo" then (["low","medium","high","max"] | index($e)) != null
