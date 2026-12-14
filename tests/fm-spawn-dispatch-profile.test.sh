@@ -911,7 +911,7 @@ test_codex_threads_model_and_max_effort() {
 
 test_codex_threads_supported_ultra_effort() {
   local rec id out status launch model
-  for model in openai.gpt-6.1-sol gpt-6.1-sol gpt-5; do
+  for model in openai.gpt-6.1-sol gpt-6.1-sol global.openai.gpt-6.2-sol global.openai.gpt-6.2-astra gpt-6.3-astra gpt-5; do
     id=profile-codex-ultra-${model//./-}
     rec=$(make_spawn_case "$id" codex "$id")
     read_case_record "$rec"
@@ -928,7 +928,7 @@ test_codex_threads_supported_ultra_effort() {
     launch=$(fm_test_launch_unframe "$(cat "$LAUNCH_LOG")")
     assert_contains "$launch" "-c 'model_reasoning_effort=\"ultra\"'" "Sol ultra was omitted"
   done
-  pass "Codex Sol 6.1 receives ultra and unsupported models refuse before launch"
+  pass "Supported Codex models receive ultra and unsupported models refuse before launch"
 }
 
 test_codex_omits_max_effort_for_unsupported_model() {
@@ -1501,7 +1501,7 @@ test_native_pi_ultra_is_explicit_and_model_scoped() {
     out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" \
       --harness "$harness" --model "$model" --effort ultra 2>&1)
     expect_code 1 "$?" "unsupported Ultra profile should refuse: $native_profile"
-    assert_contains "$out" "ultra effort requires Codex Sol 6.1 or pi/pi-signed" "native-only refusal missing"
+    assert_contains "$out" "ultra effort requires a supported Codex model or pi/pi-signed" "native-only refusal missing"
     [ ! -e "$HOME_DIR/state/$id.meta" ] || fail "unsupported Ultra published metadata"
     [ ! -e "$HOME_DIR/state/$id.busy-gen" ] || fail "unsupported Ultra provisioned lifecycle wiring"
     [ ! -s "$LAUNCH_LOG" ] || fail "unsupported Ultra launched an agent"

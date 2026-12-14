@@ -20,7 +20,7 @@
 #                                        config/secondmate-harness, or empty when absent.
 #                                        An id selects that mate's override line first.
 #        fm-harness.sh validate-native-effort <harness> <model> <effort>
-#                                        Accept ultra for Codex Sol 6.1 or for pi/pi-signed
+#                                        Accept ultra for listed Codex models or for pi/pi-signed
 #                                        with an explicit codex-native/<id> model.
 #                                        Other efforts retain
 #                                        their adapter's existing policy. Native
@@ -685,13 +685,13 @@ validate_native_effort() {
   [ "$effort" = ultra ] || return 0
   case "$harness" in
     codex)
-      case "$model" in openai.gpt-6.2-sol | gpt-6.2-sol | openai.gpt-6.2-astra | gpt-6.2-astra | openai.gpt-6.1-sol | gpt-6.1-sol) return 0 ;; esac
+      grep -Fxq -- "$model" "$SCRIPT_DIR/fm-codex-ultra-models.list" && return 0
       ;;
     pi|pi-signed)
       case "$model" in codex-native/?*) return 0 ;; esac
       ;;
   esac
-  echo "error: ultra effort requires Codex Sol 6.1 or pi/pi-signed with an explicit codex-native/<model> model" >&2
+  echo "error: ultra effort requires a supported Codex model or pi/pi-signed with an explicit codex-native/<model> model" >&2
   return 1
 }
 

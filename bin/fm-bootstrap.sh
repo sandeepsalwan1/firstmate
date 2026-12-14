@@ -1189,13 +1189,13 @@ crew_dispatch_validate() {
   else
     verified_harnesses='["claude","codex","opencode","pi","pi-signed","grok","kimi","cursor","agy","muse","rovo","omp","devin","commandcode","polytoken","cortex","kiro","hermes"]'
   fi
-  err=$(jq -r --argjson typed "$typed_active" --argjson verified_harnesses "$verified_harnesses" --arg provider_re "$FM_QUOTA_PROVIDER_ID_RE" '
+  err=$(jq -r --argjson typed "$typed_active" --argjson verified_harnesses "$verified_harnesses" --rawfile codex_ultra_models "$SCRIPT_DIR/fm-codex-ultra-models.list" --arg provider_re "$FM_QUOTA_PROVIDER_ID_RE" '
     def verified($h): $verified_harnesses | index($h);
     def provider_id($p): ($p | type) == "string" and ($p | test($provider_re));
     def effort_ok($h; $m; $e):
       if $e == null then true
       elif ($e | type) != "string" then false
-      elif $e == "ultra" then (($h == "codex" and (["openai.gpt-6.2-sol","openai.gpt-6.2-astra","gpt-6.2-sol","gpt-6.2-astra","openai.gpt-6.1-sol","gpt-6.1-sol"] | index($m)) != null) or (($h == "pi" or $h == "pi-signed") and (($m | type) == "string") and ($m | startswith("codex-native/")) and ($m | length) > 13))
+      elif $e == "ultra" then (($h == "codex" and ($codex_ultra_models | split("\n") | map(select(length > 0)) | index($m)) != null) or (($h == "pi" or $h == "pi-signed") and (($m | type) == "string") and ($m | startswith("codex-native/")) and ($m | length) > 13))
       elif $h == "claude" then (["low","medium","high","xhigh","max"] | index($e))
       elif $h == "codex" then ((["low","medium","high","xhigh"] | index($e)) != null or ($e == "max" and (["gpt-5.6-luna","openai.gpt-5.6-sol","openai.gpt-6-sol","openai.gpt-6.2-sol","openai.gpt-6.2-astra","gpt-6.2-sol","gpt-6.2-astra","openai.gpt-6.1-sol","gpt-6.1-sol"] | index($m)) != null))
       elif $h == "grok" then (["low","medium","high"] | index($e))

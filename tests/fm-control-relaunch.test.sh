@@ -1020,7 +1020,7 @@ test_native_ultra_relaunch_preserves_profile_and_rejects_before_stop() {
   mv "$dir/home/state/$id.meta.tmp" "$dir/home/state/$id.meta"
   out=$(run_control "$dir" "$id" relaunch --model openai-codex/gpt-6-astra --note "invalid native effort transfer"); rc=$?
   expect_code 1 "$rc" "Ultra transferred to ordinary Pi"
-  assert_contains "$out" "ultra effort requires Codex Sol 6.1 or pi/pi-signed" "model-aware relaunch refusal missing"
+  assert_contains "$out" "ultra effort requires a supported Codex model or pi/pi-signed" "model-aware relaunch refusal missing"
   [ "$(cat "$dir/fake/command")" = pi ] || fail "invalid Ultra relaunch stopped the running agent"
   [ ! -s "$dir/fake/literal" ] || fail "invalid Ultra relaunch sent lifecycle input"
   out=$(run_control "$dir" "$id" relaunch --note "preserve explicit native effort"); rc=$?
